@@ -4,7 +4,7 @@ import functools
 from dataclasses import dataclass
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Callable
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from cterasdk import AsyncEdge, settings, exceptions
 
 
@@ -24,7 +24,7 @@ class Env:
         self.password = password
         self.port = int(os.environ.get(f'{Env.__namespace__}.port', 443))
         ssl = os.environ.get(f'{Env.__namespace__}.ssl', None)
-        self.ssl = False if ssl in ['false', False] else True
+        self.ssl = False if ssl in ['false', 'False', False] else True
 
     @staticmethod
     def load():
@@ -68,7 +68,7 @@ class EdgeContext:
 
 
 @asynccontextmanager
-async def ctera_lifespan(mcp: FastMCP) -> AsyncIterator[EdgeContext]:   
+async def ctera_lifespan(mcp: MCPServer) -> AsyncIterator[EdgeContext]:   
     env = Env.load()
     user = EdgeContext.initialize(env)
     try:
@@ -78,7 +78,7 @@ async def ctera_lifespan(mcp: FastMCP) -> AsyncIterator[EdgeContext]:
         await user.logout()
 
 
-mcp = FastMCP("ctera-edge-mcp-server", lifespan=ctera_lifespan)
+mcp = MCPServer("ctera-edge-mcp-server", lifespan=ctera_lifespan)
 
 
 def with_session_refresh(function: Callable) -> Callable:
@@ -100,9 +100,11 @@ def with_session_refresh(function: Callable) -> Callable:
         try:
             return await function(*args, **kwargs)
         except exceptions.session.SessionExpired:
+            logger.info("Session expired, refreshing...")
             await user.login()
             return await function(*args, **kwargs)
         except Exception as e:
             logger.error(f'Uncaught exception: {e}')
+            raise
 
     return wrapper
