@@ -28,13 +28,8 @@ Configuration using Standard I/O:
 {
     "mcpServers": {
       "ctera-edge-mcp-stdio": {
-        "command": "uv",
-        "args": [
-          "--directory",
-          "/path/to/mcp-ctera-edge/src",
-          "run",
-          "stdio.py"
-        ],
+        "command": "mcp-ctera-edge",
+        "args": ["io"],
         "env": {
           "ctera.mcp.edge.settings.host": "",
           "ctera.mcp.edge.settings.user": "admin",
@@ -46,7 +41,7 @@ Configuration using Standard I/O:
   }
 ```
 
-Configuration using SSE:
+Configuration using SSE (start the server with `mcp-ctera-edge sse [--host 0.0.0.0] [--port 8000]`):
 
 ```bash
 export ctera.mcp.edge.settings.host="your.ctera.edge.hostname.or.ipaddr"

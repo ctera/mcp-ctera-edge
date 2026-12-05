@@ -1,10 +1,17 @@
-from common import mcp, with_session_refresh
-from mcp.server.fastmcp import Context
+import base64
+import mimetypes
+
+from mcp.server.mcpserver import Context
+from mcp.types import TextContent, EmbeddedResource, BlobResourceContents
+from .common import mcp, with_session_refresh
+
+
+DEFAULT_READ_MAX_BYTES = 50 * 1024 * 1024  # 50 MB
 
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_who_am_i(ctx: Context) -> str:
+async def ctera_edge_who_am_i(ctx: Context) -> str:
     """
     Get the currently authenticated user information from the CTERA Edge Filer.
     
@@ -22,7 +29,7 @@ async def ctera_edge_filer_who_am_i(ctx: Context) -> str:
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_list_dir(path: str, ctx: Context) -> list[dict]:
+async def ctera_edge_list_dir(path: str, ctx: Context) -> list[dict]:
     """
     List the contents of a directory on the CTERA Edge Filer.
     
@@ -36,12 +43,22 @@ async def ctera_edge_filer_list_dir(path: str, ctx: Context) -> list[dict]:
                    created_at, last_modified, size
     """
     edge = ctx.request_context.lifespan_context.session
-    return await edge.files.listdir(path)
+    iterator = edge.files.listdir(path)
+    return [{
+        'name': f.name,
+        'path': f.path.relative,
+        'last_modified': f.last_modified.isoformat(),
+        'created_at': f.created_at.isoformat(),
+        'is_dir': f.is_dir,
+        'is_file': not f.is_dir,
+        'extension': f.extension,
+        'size': f.size
+    } async for f in iterator]
 
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_create_directory(path: str, ctx: Context) -> str:
+async def ctera_edge_create_directory(path: str, ctx: Context) -> str:
     """
     Create a single directory on the CTERA Edge Filer.
     
@@ -59,7 +76,7 @@ async def ctera_edge_filer_create_directory(path: str, ctx: Context) -> str:
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_makedirs(path: str, ctx: Context) -> str:
+async def ctera_edge_makedirs(path: str, ctx: Context) -> str:
     """
     Create a directory and all necessary parent directories on the 
     CTERA Edge Filer.
@@ -80,7 +97,7 @@ async def ctera_edge_filer_makedirs(path: str, ctx: Context) -> str:
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_copy_item(
+async def ctera_edge_copy_item(
     source: str, 
     destination: str, 
     ctx: Context
@@ -105,7 +122,7 @@ async def ctera_edge_filer_copy_item(
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_move_item(
+async def ctera_edge_move_item(
     source: str, 
     destination: str, 
     ctx: Context
@@ -130,7 +147,7 @@ async def ctera_edge_filer_move_item(
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_delete_item(paths: list[str], ctx: Context) -> str:
+async def ctera_edge_delete_item(paths: list[str], ctx: Context) -> str:
     """
     Delete one or more files or directories on the CTERA Edge Filer.
     
@@ -172,7 +189,7 @@ async def ctera_edge_upload_from_content(
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_upload_file(
+async def ctera_edge_upload_file(
     path: str, 
     destination: str, 
     ctx: Context
@@ -195,7 +212,7 @@ async def ctera_edge_filer_upload_file(
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_download_file(
+async def ctera_edge_download_file(
     path: str, 
     destination: str, 
     ctx: Context = None
@@ -219,18 +236,49 @@ async def ctera_edge_filer_download_file(
 
 @mcp.tool()
 @with_session_refresh
-async def ctera_edge_filer_read_file(path: str, ctx: Context) -> str:
+async def ctera_edge_read_file(
+    path: str, ctx: Context, max_bytes: int = DEFAULT_READ_MAX_BYTES
+) -> TextContent | EmbeddedResource:
     """
-    Read the contents of a text file from the CTERA Edge Filer.
-    
+    Read the contents of a file from the CTERA Edge Filer.
+
     Args:
         path: The file path on the Edge Filer to read
         ctx: The MCP context containing the session information
-        
+        max_bytes: Maximum number of bytes to read from the start of the
+            file (default 50 MB). Larger files are truncated to this size.
+
     Returns:
-        str: The text content of the file
+        Text content for UTF-8 text files; otherwise an embedded
+        resource with the file's bytes base64-encoded
     """
+    if max_bytes <= 0:
+        raise ValueError('max_bytes must be a positive number of bytes.')
+
     edge = ctx.request_context.lifespan_context.session
     handle = await edge.files.handle(path)
-    text_content = await handle.text()
-    return text_content
+
+    # Read up to max_bytes
+    buffer = bytearray()
+    async for chunk in handle.a_iter_content():
+        buffer.extend(chunk[:max_bytes - len(buffer)])
+        if len(buffer) == max_bytes:
+            break
+    data = bytes(buffer)
+
+    # Text files: return as plain text.
+    try:
+        return TextContent(type="text", text=data.decode("utf-8"))
+    except UnicodeDecodeError:
+        pass
+
+    # Binary files
+    mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    return EmbeddedResource(
+        type="resource",
+        resource=BlobResourceContents(
+            uri=f"ctera-edge://{path}",
+            mimeType=mime,
+            blob=base64.b64encode(data).decode("ascii"),
+        ),
+    )
