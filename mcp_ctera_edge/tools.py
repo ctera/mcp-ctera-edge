@@ -1,5 +1,7 @@
 import base64
+import binascii
 import mimetypes
+from typing import Literal
 
 from mcp.server.mcpserver import Context
 from mcp.types import TextContent, EmbeddedResource, BlobResourceContents
@@ -167,24 +169,39 @@ async def ctera_edge_delete_item(paths: list[str], ctx: Context) -> str:
 @mcp.tool()
 @with_session_refresh
 async def ctera_edge_upload_from_content(
-    filepath: str, 
-    content: str | bytes, 
-    ctx: Context = None
+    filepath: str,
+    content: str,
+    ctx: Context = None,
+    encoding: Literal['text', 'base64'] = 'text'
 ) -> str:
     """
     Upload content directly to a file on the CTERA Edge Filer.
-    
+
+    Use encoding='text' for plain text files. For binary files (Office
+    documents, PDFs, images, archives), base64-encode the file and pass
+    encoding='base64' so the exact bytes are uploaded.
+
     Args:
         filepath: The destination file path on the Edge Filer
-        content: The content to upload (string or bytes)
+        content: The file content, as plain text or as a base64 string
         ctx: The MCP context containing the session information
-        
+        encoding: 'text' (default) uploads content as UTF-8 text;
+            'base64' decodes content and uploads the resulting bytes
+
     Returns:
-        str: Confirmation message indicating the upload was successful
+        str: Confirmation message with the uploaded file path and size
     """
+    if encoding == 'base64':
+        try:
+            data = base64.b64decode(content, validate=True)
+        except (binascii.Error, ValueError) as e:
+            raise ValueError(f'content is not valid base64: {e}') from e
+    else:
+        data = content.encode('utf-8')
+
     edge = ctx.request_context.lifespan_context.session
-    await edge.files.upload('', filepath, content)
-    return f"Uploaded: {filepath}"
+    await edge.files.upload('', filepath, data)
+    return f"Uploaded: {filepath} ({len(data)} bytes)"
 
 
 @mcp.tool()
