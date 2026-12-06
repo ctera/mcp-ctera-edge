@@ -171,7 +171,7 @@ async def ctera_edge_delete_item(paths: list[str], ctx: Context) -> str:
 async def ctera_edge_upload_from_content(
     filepath: str,
     content: str,
-    ctx: Context = None,
+    ctx: Context,
     encoding: Literal['text', 'base64'] = 'text'
 ) -> str:
     """
@@ -200,7 +200,7 @@ async def ctera_edge_upload_from_content(
         data = content.encode('utf-8')
 
     edge = ctx.request_context.lifespan_context.session
-    await edge.files.upload('', filepath, data)
+    await edge.files.upload(filepath, data)
     return f"Uploaded: {filepath} ({len(data)} bytes)"
 
 
